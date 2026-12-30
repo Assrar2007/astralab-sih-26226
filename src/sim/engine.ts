@@ -1,9 +1,18 @@
 import {
   DEMO_ASSUMPTIONS,
   SCENARIO_META,
+  SIM_DEMO_SCALES,
   WAYPOINT_ACTION_META,
 } from '../domain/constants';
-import { calculateDistanceM } from '../domain/validation';
+import { calculateDistanceM, driveMassFactor } from '../domain/estimates';
+import {
+  createPayloadObservation,
+  PAYLOAD_CATALOG,
+  isPayloadActive,
+  payloadDataMbPerMin,
+  payloadDrawW,
+  totalPayloadMassKg,
+} from '../domain/payloads';
 import { sampleNoise } from './prng';
 import type {
   ActiveFault,
@@ -19,6 +28,7 @@ import type {
   SubsystemId,
   SubsystemState,
   TelemetrySample,
+  Waypoint,
 } from '../domain/types';
 
 const MAX_HISTORY_POINTS = 180;
@@ -240,6 +250,7 @@ export function createInitialSimulation(
         detail: 'Physical hardware is disconnected. All telemetry values are deterministic demo data.',
       },
     ],
+    observations: [],
     subsystems: computeSubsystemStatuses(telemetry, [], controls),
     controls,
     lastError: null,
@@ -610,6 +621,7 @@ export function stepSimulation(
   let events = state.events;
   let activeFaults = state.activeFaults;
   let controls = state.controls;
+  let completedWaypoint: Waypoint | null = null;
 
   const hasMobilityFault = activeFaults.some((f) => f.type === 'mobility_fault');
   const hasSensorFault = activeFaults.some((f) => f.type === 'sensor_unavailable');
@@ -656,9 +668,7 @@ export function stepSimulation(
           DEMO_ASSUMPTIONS.cruiseSpeedMps *
           (controls.speedLimitPct / 100) *
           (controls.lowPowerMode ? 0.72 : 1.0);
-        // Accelerate simulation travel slightly relative to real-world demo yard so judges see progress fast
-        const demoTraverseScale = 4.2;
-        const stepDist = Math.min(distToWp, effectiveSpeed * demoTraverseScale * dtSec);
+        const stepDist = Math.min(distToWp, effectiveSpeed * SIM_DEMO_SCALES.traverse * dtSec);
         const dx = targetWp.x - posX;
         const dy = targetWp.y - posY;
         const ratio = stepDist / distToWp;
@@ -703,22 +713,12 @@ export function stepSimulation(
           'WP_DONE',
           `Completed ${WAYPOINT_ACTION_META[targetWp.action].label} at ${targetWp.label}.`,
         );
+        completedWaypoint = targetWp;
         waypointActionElapsedSec = 0;
         activeWaypointIndex += 1;
         if (activeWaypointIndex >= plan.waypoints.length) {
           phase = 'COMPLETE';
           status = 'complete';
-          events = appendEvent(
-            events,
-            tickCount,
-            elapsedSec,
-            nowIso,
-            'info',
-            'mission',
-            'MISSION_COMPLETE',
-            `Mission "${plan.name}" completed all ${plan.waypoints.length} waypoints.`,
-            'All telemetry recorded in simulator mode.',
-          );
         }
       }
     }
@@ -735,7 +735,15 @@ export function stepSimulation(
     phase === 'SAMPLING' || phase === 'TRANSMIT'
       ? WAYPOINT_ACTION_META[targetWp?.action ?? 'navigate'].powerW
       : DEMO_ASSUMPTIONS.basePowerW;
-  const movePowerW = speedMps > 0 ? DEMO_ASSUMPTIONS.drivePowerW * (speedMps / DEMO_ASSUMPTIONS.cruiseSpeedMps) : 0;
+  const payloadAction =
+    phase === 'SAMPLING' || phase === 'TRANSMIT' ? (targetWp?.action ?? null) : null;
+  const payloadPowerW = payloadDrawW(plan.payloadIds, payloadAction, controls.lowPowerMode);
+  const movePowerW =
+    speedMps > 0
+      ? DEMO_ASSUMPTIONS.drivePowerW *
+        (speedMps / DEMO_ASSUMPTIONS.cruiseSpeedMps) *
+        driveMassFactor(totalPayloadMassKg(plan.payloadIds))
+      : 0;
   const heaterPowerW = controls.heaterEnabled ? 3.5 : 0;
   const relayPowerW = controls.commsRelayBoost ? 1.8 : 0;
   const pollFactor = controls.sensorPollingHz / 2;
@@ -744,6 +752,7 @@ export function stepSimulation(
       movePowerW +
       heaterPowerW +
       relayPowerW +
+      payloadPowerW +
       0.4 * pollFactor) *
     sMeta.drainMultiplier;
 
@@ -756,14 +765,18 @@ export function stepSimulation(
 
   // Accelerate battery delta modestly for live demo readability (still grounded in ratio)
   const netPowerW = totalDrawW - solarInputW;
-  const batteryDeltaPct = (netPowerW * (dtSec / 3600)) / DEMO_ASSUMPTIONS.batteryCapacityWh * 100 * 18;
+  const batteryDeltaPct = (netPowerW * (dtSec / 3600)) / DEMO_ASSUMPTIONS.batteryCapacityWh * 100 * SIM_DEMO_SCALES.battery;
   const batteryPct = clamp(state.telemetry.batteryPct - batteryDeltaPct, 0, 100);
   const batteryVoltageV = 10.0 + (batteryPct / 100) * 2.1 - (totalDrawW > 12 ? 0.14 : 0);
   const currentDrawA = Math.max(0.18, totalDrawW / Math.max(batteryVoltageV, 9.5));
 
-  // Auto low-battery warning when crossing threshold
+  // Warn when a threshold is crossed, not on every tick below it. Otherwise a mitigated
+  // warning would return one tick later while the pack is still recovering.
+  const crossedBelow = (limitPct: number) =>
+    state.telemetry.batteryPct >= limitPct && batteryPct < limitPct;
   if (
-    batteryPct < DEMO_ASSUMPTIONS.minSafeBatteryPct &&
+    (crossedBelow(DEMO_ASSUMPTIONS.minSafeBatteryPct) ||
+      crossedBelow(DEMO_ASSUMPTIONS.criticalBatteryPct)) &&
     !activeFaults.some((f) => f.type === 'low_battery')
   ) {
     const withBattFault = injectFault(
@@ -843,7 +856,9 @@ export function stepSimulation(
     ).toFixed(0),
   );
   const memoryUsedPct = Number(clamp(34 + (phase === 'SAMPLING' ? 8 : 3) + n1 * 1.8, 20, 88).toFixed(0));
-  const storageRateMbPerSec = phase === 'SAMPLING' ? 0.08 : 0.02;
+  const storageRateMbPerSec =
+    (phase === 'SAMPLING' ? 0.08 : 0.02) +
+    payloadDataMbPerMin(plan.payloadIds, payloadAction, controls.lowPowerMode) / 60;
   const storageUsedMb = Number(
     clamp(state.telemetry.storageUsedMb + storageRateMbPerSec * dtSec, 0, DEMO_ASSUMPTIONS.storageCapacityMb).toFixed(2),
   );
@@ -864,7 +879,8 @@ export function stepSimulation(
     speedMps: Number(speedMps.toFixed(2)),
     pitchDeg,
     rollDeg,
-    batteryPct: Number(batteryPct.toFixed(1)),
+    // This value is also the running total, so rounding it to 0.1 would drop small loads.
+    batteryPct: Number(batteryPct.toFixed(4)),
     batteryVoltageV: Number(batteryVoltageV.toFixed(2)),
     currentDrawA: Number(currentDrawA.toFixed(2)),
     solarInputW: Number(solarInputW.toFixed(2)),
@@ -887,6 +903,47 @@ export function stepSimulation(
     motorTorqueNm,
   };
 
+  if (batteryPct <= 0 && status === 'running') {
+    status = 'aborted';
+    phase = 'ABORTED';
+    Object.assign(telemetry, { phase, speedMps: 0, wheelRpm: [0, 0, 0, 0], motorTorqueNm: 0 });
+    events = appendEvent(
+      events, tickCount, elapsedSec, nowIso, 'fault', 'power', 'BATT_DEPLETED',
+      'Battery reached 0%. The simulated run ended.',
+      'Apply the low-battery response earlier or shorten the route.',
+    );
+  }
+
+  let observations = state.observations;
+  if (completedWaypoint) {
+    for (const id of plan.payloadIds) {
+      if (!isPayloadActive(id, completedWaypoint.action)) continue;
+      const label = PAYLOAD_CATALOG[id].label;
+      if (controls.lowPowerMode) {
+        events = appendEvent(
+          events, tickCount, elapsedSec, nowIso, 'info', 'mission', 'PAYLOAD_SKIPPED',
+          `${label} did not record at ${completedWaypoint.label}.`,
+          'Low-Power Mode inhibits active payload capture.',
+        );
+        continue;
+      }
+      const obs = createPayloadObservation(id, completedWaypoint, telemetry, elapsedSec, hasSensorFault);
+      observations = [...observations, obs];
+      events = appendEvent(
+        events, tickCount, elapsedSec, nowIso, 'info', 'sensors', 'PAYLOAD_OBS',
+        `${label} logged a simulated observation at ${completedWaypoint.label}.`,
+        obs.note || obs.readings.map((r) => `${r.label}: ${r.value}`).join(' · '),
+      );
+    }
+    if (status === 'complete') {
+      events = appendEvent(
+        events, tickCount, elapsedSec, nowIso, 'info', 'mission', 'MISSION_COMPLETE',
+        `Mission "${plan.name}" completed all ${plan.waypoints.length} waypoints.`,
+        'All telemetry recorded in simulator mode.',
+      );
+    }
+  }
+
   return {
     ...state,
     status,
@@ -900,6 +957,7 @@ export function stepSimulation(
     telemetryHistory: [...state.telemetryHistory, telemetry].slice(-MAX_HISTORY_POINTS),
     activeFaults,
     events,
+    observations,
     controls,
     subsystems: computeSubsystemStatuses(telemetry, activeFaults, controls),
   };
@@ -935,8 +993,12 @@ export function toMissionRunRecord(
     planSnapshot: {
       ...plan,
       waypoints: plan.waypoints.map((w) => ({ ...w })),
+      payloadIds: [...plan.payloadIds],
+      hazards: plan.hazards.map((h) => ({ ...h })),
     },
     telemetryHistory: [...state.telemetryHistory],
     events: [...state.events],
+    observations: [...state.observations],
+    origin: 'mission',
   };
 }

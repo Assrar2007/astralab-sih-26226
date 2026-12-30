@@ -33,26 +33,36 @@ npm run preview     # Preview production build locally
 
 ---
 
-## Implemented Features
+## Navigation
 
-1. **Mission Overview**: Mission name, phase, elapsed time, simulator/hardware status banner, 5 KPI cards (battery, temperature, comms, orientation, mobility), interactive AstraLab Mark-I concept schematic, recent event feed derived from actual simulation state, live trend chart, and a quick-start walkthrough.
-2. **Mission Planner**: Create, edit, save, load, and delete mission plans; interactive 2D local traverse grid (0–100 m) to click-to-place and select waypoints; reorder waypoints; live validation and resource budget estimates based on documented demo assumptions; JSON export & safely validated JSON import.
-3. **Mission Simulation**: Deterministic seeded PRNG simulation with Start, Pause, Resume, Abort, Reset, 1×/2×/4× speed, and 4 scenario presets (`Nominal Traverse`, `Dusty Ridge`, `Communications Shadow`, `Sensor Bus Dropout`). Includes safe fault injection (`Low Battery`, `Sensor Dropout`, `Comms Delay`, `Wheel Stall`), trigger explanation, and working operator acknowledgement/mitigation actions.
-4. **Subsystems**: Five separate operational panels (**Power & Battery**, **Mobility / Rover Drive**, **Environmental Sensors**, **Communications**, **Onboard Computing & Data Handling**) with real-time telemetry, documented limitations, and working demo controls (Low-Power Mode, Solar Array deploy/stow, Drive inhibit, Speed cap slider, Polling Hz slider, Bay Heater toggle, Relay Boost, Queue Flush).
-5. **Hardware Lab**: Proposed hardware block diagram, indicative student-budget BOM (with component role, interface, estimated power, INR cost range, and sourcing notes), 4-stage safe build path with safety gates, and an interactive **`astralab.telemetry.v1` JSON packet validator**.
-6. **Mission Data & Reports**: Persisted mission plans and run history in `localStorage` (with pre-seeded demo runs clearly marked), search/status filter, run detail view with telemetry timeline, plan snapshot, filterable event log, JSON report export (labeled as prototype/simulation record), and print-friendly layout (`window.print()`).
-7. **Settings & About**: Metric/Imperial units, default simulation speed & scenario, team metadata editor, planned hardware endpoint/protocol settings, architecture/limitations summary, and deliberate two-step confirmation reset actions.
+Every page has its own URL (`#/analysis`, `#/timeline`, and so on), so browser back, forward, reload, and bookmarks work.
+
+| Group | Page | What it does |
+| --- | --- | --- |
+| Mission | **Mission Overview** | Simulation state, active alerts, plan readiness, subsystem status, recent events, live telemetry |
+| Mission | **Mission Portfolio** | Totals, scenario mix, and activity from saved data. Search and filter by name, scenario, status, date. Open, analyze, duplicate, inspect, export |
+| Mission | **Mission Planner** | Waypoint editor on a 0–100 m grid, validation, JSON import and export |
+| Mission | **Mission Analysis** | Route, duration, and resource estimates with their working; hazard zones; assumption sliders; sensitivity; comparison of two or three plans; planner vs. simulator |
+| Mission | **Science & Payload** | Three simulated payloads, budget change per plan, deck mass limit, observation log with operator notes |
+| Operate | **Simulation** | Deterministic seeded run, 1×/2×/4× speed, four scenarios, four injectable faults, acknowledge and mitigate |
+| Operate | **Subsystems** | Five panels with working demo controls |
+| Operate | **Operations Timeline** | Phases, waypoints, thresholds, faults, acknowledgements, mitigations. Filters, telemetry snapshot per event, replay, JSON export, printable log |
+| Operate | **Data & Reports** | Saved run detail, JSON report export, print report |
+| Verify | **Verification Bench** | 24 expected vs. observed software checks per scenario, separate bench log, JSON export |
+| Verify | **Hardware Lab** | Proposed block diagram, indicative BOM, staged build plan, telemetry packet validator |
+| Workspace | **Settings & About** | Units, defaults, team details, reset actions |
 
 ---
 
-## 3-Minute SIH Demonstration Walkthrough
+## SIH Demonstration Walkthrough
 
-1. **Mission Overview**: Point out the **Simulator Mode / No Physical HW** badge, rover concept schematic, and baseline telemetry KPIs.
-2. **Mission Planner**: Add or adjust a waypoint on the grid, inspect the resource estimate and validation checks, and click **Run Plan**.
-3. **Simulation**: Observe deterministic telemetry curves and the rover moving across the grid.
-4. **Fault & Recovery**: Click **Trigger Low Battery** or **Trigger Sensor Dropout**, read the trigger reason and operator guidance, then click the mitigation button to watch subsystem status recover.
-5. **Data & Reports**: Save a snapshot (or let the short demo complete), open **Data & Reports**, inspect the event timeline, and click **Export JSON** or **Print Report**.
-6. **Hardware Lab**: Walk judges through the proposed block diagram, student BOM, staged build gates, and test the live `astralab.telemetry.v1` schema validator.
+1. **Mission Portfolio**: open a saved plan with **Analyze**, or create one.
+2. **Mission Analysis**: show the route, then **How each estimate is calculated**. Move a slider to show the effect.
+3. **Science & Payload**: add the Environmental Sensor Pack and read the change in mass, energy, and data. Choose **Run this plan**.
+4. **Simulation**: while the rover is driving, trigger **Sensor Dropout**. Acknowledge it, then apply the recommended action. Let the run finish; it saves itself.
+5. **Operations Timeline**: filter to faults, acknowledgements, and mitigations. Open one to see its telemetry snapshot, then replay the run.
+6. **Verification Bench**: choose **Check … on the bench** in the timeline, then **Run checks**.
+7. **Data & Reports**: export JSON or print. Both are labeled as simulation records.
 
 ---
 
@@ -61,22 +71,58 @@ npm run preview     # Preview production build locally
 ```text
 src/
   domain/
-    types.ts           # Core TypeScript domain & hardware contract types
-    constants.ts       # Documented demo assumptions, presets, BOM, staged build path
-    units.ts           # Metric/imperial formatting helpers
-    validation.ts      # Zod schemas, resource estimates, plan validation, JSON import/export
+    types.ts           # Domain and hardware contract types
+    constants.ts       # Documented demo assumptions, simulator speed-up factors, presets, BOM
+    estimates.ts       # Resource model, explanations, comparison, sensitivity, hazard overlap
+    payloads.ts        # Payload catalogue and its power, data, and observation rules
+    timeline.ts        # Timeline building, filtering, snapshots, replay eligibility, export
+    portfolio.ts       # Totals, filters, activity, plan duplication
+    validation.ts      # Zod schemas, plan validation, JSON import/export
+    units.ts           # Metric/imperial formatting
   sim/
-    prng.ts            # Seeded Mulberry32 deterministic PRNG
-    engine.ts          # Pure simulation state machine & fault/control handlers
-    hardwareAdapter.ts # TelemetryHardwareAdapter contract & v1 packet validator
-  storage/
-    persistence.ts     # Versioned localStorage persistence with corruption recovery
+    engine.ts          # Pure simulation state machine
+    verification.ts    # Headless dry run and bench checks
+    prng.ts            # Seeded Mulberry32 generator
+    hardwareAdapter.ts # Telemetry adapter contract and v1 packet validator
+  storage/persistence.ts  # Versioned localStorage, migration, recovery
   state/
-    MissionContext.tsx # React context wiring engine, clock loop, storage, and navigation
-  components/          # Layout, StatusBadge, TelemetryChart, RoverSchematic, TerrainGrid, HardwareBlockDiagram
-  pages/               # 7 mission-control views
-  test/                # Vitest unit tests (validation, simulation, persistence, hardware adapter)
+    MissionContext.tsx # Engine clock, storage, and shared state
+    routing.ts         # Route table and hash parsing
+  components/          # Layout, shared UI, charts, terrain grid, observation list
+  pages/               # One file per page
+  test/                # Vitest unit tests
 ```
+
+Estimates, engine, timeline, portfolio, and bench logic are pure functions. Pages call them and hold no copies of the results.
+
+---
+
+## Data Model
+
+Everything is stored in this browser under `astralab.workspace.v1`. Nothing is uploaded. (The page does load its fonts from Google Fonts when online.)
+
+The workspace is at **schema version 2**. Version 2 added:
+
+- `MissionPlan.payloadIds` and `MissionPlan.hazards`
+- `MissionRunRecord.observations` and `MissionRunRecord.origin` (`mission` or `bench`)
+- `benchRuns`, the bench log
+
+Version 1 workspaces are migrated on load, and older plan files still import. If saved data is damaged, AstraLab keeps each plan and run that is still valid, copies the original text to `astralab.workspace.v1.backup`, and shows a notice. It also warns if browser storage is full.
+
+Up to 50 runs and 30 bench results are kept. The oldest is dropped after that.
+
+---
+
+## Modeling Assumptions
+
+All values are classroom demo estimates. None has been checked against a real rover.
+
+- **Planner model:** straight-line routes; 0.45 m/s; 4.2 W base and 14 W drive power; 4.2 W average solar offset; 48 Wh pack; 15% reserve.
+- **Carried mass:** drive power scales with total mass over an assumed 6 kg bare rover. The deck limit is assumed to be 1 kg.
+- **Analysis only:** slope applies as one uniform climb at 50% drivetrain efficiency. Comms delay adds two confirmations per waypoint.
+- **Live simulator:** ground coverage runs 4.2× and battery change 18× faster than the planner model, so a mission fits a live demo. Simulator and planner numbers are not meant to match.
+- **Hazard zones:** informational. They do not change estimates or the simulator.
+- **Payload values:** chosen by the team in December 2026, not taken from datasheets. See `src/domain/payloads.ts`.
 
 ---
 
@@ -112,8 +158,27 @@ The packet is validated at runtime by `createPrototypeHardwareAdapter()` in [src
 
 ---
 
+## Verification
+
+```bash
+npm run typecheck
+npm run lint
+npm run test
+npm run build
+```
+
+Unit tests cover plan validation, import/export, the engine, payload budgets, plan comparison, sensitivity, hazard overlap, timeline filtering and replay rules, bench checks, portfolio totals, routing, migration, and storage recovery. There are no automated browser tests.
+
+The Verification Bench checks the software against its own documentation. It is not a physical test.
+
+---
+
 ## Limitations & What Is Proposed vs. Implemented
 
-- **Implemented now:** Full browser-based mission planner, deterministic simulator, fault injection & operator mitigation, 5 subsystem panels, local persistence with safe recovery, history search/filter, JSON export/import, printable reports, and live hardware packet schema validator.
-- **Proposed only (not yet implemented/tested):** Live WebSocket/Web Serial transport streaming from a physical microcontroller, actual rover chassis/motors/BMS hardware build, sensor calibration, field trials, and any RF range testing.
-- **Not claimed:** Spaceflight readiness, launch qualification, vacuum/radiation hardening, or agency affiliation.
+- **Implemented:** everything in the navigation table, running fully in the browser.
+- **Proposed only:** live streaming from a microcontroller, the rover hardware, all payload hardware, sensor calibration, field trials, and radio range testing.
+- **Not claimed:** spaceflight readiness, flight qualification, scientific findings, or agency affiliation.
+- **Telemetry history** keeps the latest 180 samples and 120 events per run. Longer runs lose their earliest data, and the timeline says so.
+- **Replay** is offered only when samples are at most 5 seconds apart. The two bundled sample runs are too sparse and show a static timeline.
+- **Bundled sample runs** were written by hand. They are labeled and excluded from portfolio totals.
+- **Terrain** has no elevation data. The contour shapes on the grid are decoration.

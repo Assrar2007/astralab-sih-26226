@@ -1,13 +1,15 @@
 import { z } from 'zod';
-import { DEMO_ASSUMPTIONS, WAYPOINT_ACTION_META } from './constants';
+import { DEMO_ASSUMPTIONS } from './constants';
+import { calculateDistanceM, estimateMissionResources } from './estimates';
+import { findIdlePayloads, PAYLOAD_CATALOG, totalPayloadMassKg } from './payloads';
 import type {
-  MissionEstimate,
   MissionPlan,
   MissionRunRecord,
   MissionValidationResult,
   ValidationIssue,
-  Waypoint,
 } from './types';
+
+export { calculateDistanceM, estimateMissionResources };
 
 export const WaypointActionSchema = z.enum([
   'navigate',
@@ -28,6 +30,35 @@ export const WaypointSchema = z.object({
   notes: z.string().max(240),
 });
 
+export const PayloadIdSchema = z.enum([
+  'env_sensor_pack',
+  'terrain_camera',
+  'sample_observation_log',
+]);
+
+export const HazardSchema = z.object({
+  id: z.string().min(1).max(80),
+  label: z.string().trim().min(1, 'Hazard label is required').max(48),
+  kind: z.enum(['rough_ground', 'steep_slope', 'comms_shadow', 'keep_out']),
+  x: z.number().finite().min(0).max(DEMO_ASSUMPTIONS.gridSizeM),
+  y: z.number().finite().min(0).max(DEMO_ASSUMPTIONS.gridSizeM),
+  radiusM: z.number().finite().min(1).max(40),
+});
+
+export const ObservationSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['payload', 'operator_note']),
+  source: z.enum(['simulator', 'operator']),
+  payloadId: PayloadIdSchema.nullable(),
+  timestampSec: z.number().finite().min(0),
+  waypointLabel: z.string().nullable(),
+  positionX: z.number().finite(),
+  positionY: z.number().finite(),
+  quality: z.enum(['simulated', 'held', 'note']),
+  readings: z.array(z.object({ label: z.string(), value: z.string() })),
+  note: z.string().max(400),
+});
+
 export const MissionPlanSchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().trim().min(2, 'Mission name must be at least 2 characters').max(64),
@@ -37,6 +68,12 @@ export const MissionPlanSchema = z.object({
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
   waypoints: z.array(WaypointSchema).min(1).max(DEMO_ASSUMPTIONS.maxWaypoints),
+  // Defaults keep plan files and workspaces from before payloads/hazards importable.
+  payloadIds: z
+    .array(PayloadIdSchema)
+    .refine((ids) => new Set(ids).size === ids.length, 'Each payload can be fitted once')
+    .default([]),
+  hazards: z.array(HazardSchema).max(12).default([]),
 });
 
 export const ScenarioPresetSchema = z.enum([
@@ -117,6 +154,8 @@ export const MissionRunRecordSchema = z.object({
   planSnapshot: MissionPlanSchema,
   telemetryHistory: z.array(TelemetrySampleSchema),
   events: z.array(MissionEventSchema),
+  observations: z.array(ObservationSchema).default([]),
+  origin: z.enum(['mission', 'bench']).default('mission'),
   isDemoSeed: z.boolean().optional(),
 });
 
@@ -135,11 +174,31 @@ export const AppSettingsSchema = z.object({
   }),
 });
 
+export const VerificationCheckSchema = z.object({
+  id: z.string().min(1),
+  group: z.enum(['validation', 'resources', 'detection', 'mitigation']),
+  title: z.string(),
+  procedure: z.string(),
+  expected: z.string(),
+  observed: z.string(),
+  status: z.enum(['pass', 'fail', 'skipped']),
+});
+
+export const BenchRunSchema = z.object({
+  id: z.string().min(1),
+  scenario: ScenarioPresetSchema,
+  planId: z.string().min(1),
+  planName: z.string(),
+  startedAtIso: z.string(),
+  checks: z.array(VerificationCheckSchema),
+});
+
 export const PersistedWorkspaceSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   plans: z.array(MissionPlanSchema).min(1),
   activePlanId: z.string().min(1),
   runs: z.array(MissionRunRecordSchema),
+  benchRuns: z.array(BenchRunSchema),
   settings: AppSettingsSchema,
 });
 
@@ -171,60 +230,6 @@ export const MissionPlanExportSchema = z.object({
   simulatedModelNote: z.string(),
   plan: MissionPlanSchema,
 });
-
-export function calculateDistanceM(a: Pick<Waypoint, 'x' | 'y'>, b: Pick<Waypoint, 'x' | 'y'>): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  return Math.hypot(dx, dy);
-}
-
-export function estimateMissionResources(plan: MissionPlan): MissionEstimate {
-  let totalDistanceM = 0;
-  let actionDurationSec = 0;
-  let actionEnergyWh = 0;
-  let solarRecoveryWh = 0;
-  let estimatedDataMb = 0;
-
-  for (let i = 0; i < plan.waypoints.length; i += 1) {
-    const wp = plan.waypoints[i]!;
-    if (i > 0) {
-      totalDistanceM += calculateDistanceM(plan.waypoints[i - 1]!, wp);
-    }
-    const meta = WAYPOINT_ACTION_META[wp.action];
-    const hours = wp.durationSec / 3600;
-    actionDurationSec += wp.durationSec;
-    actionEnergyWh += meta.powerW * hours;
-    estimatedDataMb += (meta.dataMbPerMin * wp.durationSec) / 60;
-    // Assume moderate average daylight input (~5.5 W) during stationary actions, higher on recharge
-    const effectiveSolarW = wp.action === 'solar_recharge' ? DEMO_ASSUMPTIONS.solarMaxInputW * 0.8 : 4.2;
-    solarRecoveryWh += effectiveSolarW * hours;
-  }
-
-  const transitDurationSec = totalDistanceM / DEMO_ASSUMPTIONS.cruiseSpeedMps;
-  const transitHours = transitDurationSec / 3600;
-  const transitEnergyWh = DEMO_ASSUMPTIONS.drivePowerW * transitHours;
-  solarRecoveryWh += 4.2 * transitHours;
-
-  const estimatedEnergyWh = transitEnergyWh + actionEnergyWh;
-  const netEnergyWh = Math.max(0, estimatedEnergyWh - solarRecoveryWh);
-  const estimatedBatteryDropPct = Math.min(100, (netEnergyWh / DEMO_ASSUMPTIONS.batteryCapacityWh) * 100);
-  const totalDurationSec = transitDurationSec + actionDurationSec;
-
-  const feasible = estimatedBatteryDropPct <= 100 - DEMO_ASSUMPTIONS.recommendedMinBatteryMarginPct;
-
-  return {
-    totalDistanceM: Number(totalDistanceM.toFixed(1)),
-    transitDurationSec: Math.round(transitDurationSec),
-    actionDurationSec: Math.round(actionDurationSec),
-    totalDurationSec: Math.round(totalDurationSec),
-    estimatedEnergyWh: Number(estimatedEnergyWh.toFixed(2)),
-    solarRecoveryWh: Number(solarRecoveryWh.toFixed(2)),
-    netEnergyWh: Number(netEnergyWh.toFixed(2)),
-    estimatedBatteryDropPct: Number(estimatedBatteryDropPct.toFixed(1)),
-    estimatedDataMb: Number(estimatedDataMb.toFixed(2)),
-    feasible,
-  };
-}
 
 export function validateMissionPlan(plan: MissionPlan): MissionValidationResult {
   const issues: ValidationIssue[] = [];
@@ -272,6 +277,22 @@ export function validateMissionPlan(plan: MissionPlan): MissionValidationResult 
     } else {
       seenCoords.set(coordKey, wp.label);
     }
+  }
+
+  const payloadMassKg = totalPayloadMassKg(plan.payloadIds);
+  if (payloadMassKg > DEMO_ASSUMPTIONS.payloadCapacityKg) {
+    issues.push({
+      severity: 'error',
+      field: 'payloadIds',
+      message: `Payload mass (${payloadMassKg.toFixed(2)} kg) exceeds the assumed ${DEMO_ASSUMPTIONS.payloadCapacityKg.toFixed(1)} kg deck limit.`,
+    });
+  }
+  for (const id of findIdlePayloads(plan)) {
+    issues.push({
+      severity: 'warning',
+      field: 'payloadIds',
+      message: `${PAYLOAD_CATALOG[id].label} is fitted but no waypoint action activates it.`,
+    });
   }
 
   const estimate = estimateMissionResources(plan);

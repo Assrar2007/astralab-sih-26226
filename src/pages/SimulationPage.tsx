@@ -16,14 +16,15 @@ import { useMission } from '../state/MissionContext';
 import { StatusBadge } from '../components/StatusBadge';
 import { TerrainGrid } from '../components/TerrainGrid';
 import { TelemetryChart } from '../components/TelemetryChart';
-import { SCENARIO_META } from '../domain/constants';
+import { SCENARIO_META, SIM_DEMO_SCALES } from '../domain/constants';
 import { formatDistance, formatDuration, formatSpeed, formatTemperature } from '../domain/units';
+import { routeHref } from '../state/routing';
 import type { FaultType, ScenarioPreset } from '../domain/types';
 
 export const SimulationPage: React.FC = () => {
   const {
     simulation,
-    activePlan,
+    simulationPlan,
     workspace,
     handleStart,
     handlePause,
@@ -75,8 +76,8 @@ export const SimulationPage: React.FC = () => {
               · Distance <span className="metric-value text-slate-200">{formatDistance(simulation.distanceTraveledM, units)}</span>{' '}
               · Waypoint{' '}
               <span className="metric-value text-slate-200">
-                {Math.min(simulation.activeWaypointIndex + 1, activePlan.waypoints.length)}/
-                {activePlan.waypoints.length}
+                {Math.min(simulation.activeWaypointIndex + 1, simulationPlan.waypoints.length)}/
+                {simulationPlan.waypoints.length}
               </span>
             </p>
           </div>
@@ -101,6 +102,7 @@ export const SimulationPage: React.FC = () => {
                   key={spd}
                   type="button"
                   onClick={() => updateSettings({ simulationSpeed: spd })}
+                  aria-pressed={workspace.settings.simulationSpeed === spd}
                   className={`metric-value px-2.5 py-2 text-xs font-medium transition ${
                     workspace.settings.simulationSpeed === spd
                       ? 'bg-cyan-500 text-slate-950'
@@ -167,7 +169,9 @@ export const SimulationPage: React.FC = () => {
                 handleSaveCurrentRun();
                 setRoute('reports');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20"
+              disabled={simulation.status === 'idle'}
+              title={simulation.status === 'idle' ? 'Start a run first' : undefined}
+              className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20"
             >
               <BookmarkPlus className="h-3.5 w-3.5" />
               Save Snapshot
@@ -175,7 +179,9 @@ export const SimulationPage: React.FC = () => {
           </div>
         </div>
         <p className="mt-2.5 text-xs text-slate-400">
-          {SCENARIO_META[simulation.scenario].shortDesc}
+          {SCENARIO_META[simulation.scenario].shortDesc} The simulator covers ground{' '}
+          {SIM_DEMO_SCALES.traverse}× and drains the battery {SIM_DEMO_SCALES.battery}× faster than
+          the planner model so a mission fits a live demo.
         </p>
       </section>
 
@@ -239,7 +245,7 @@ export const SimulationPage: React.FC = () => {
                       <span className="text-sm font-semibold text-white">{fault.title}</span>
                       <StatusBadge status={fault.severity} compact />
                       {fault.acknowledged && (
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
                           ACK
                         </span>
                       )}
@@ -280,10 +286,11 @@ export const SimulationPage: React.FC = () => {
       <div className="grid gap-5 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-5">
           <TerrainGrid
-            waypoints={activePlan.waypoints}
+            waypoints={simulationPlan.waypoints}
+            hazards={simulationPlan.hazards}
             units={units}
             activeWaypointIndex={
-              simulation.activeWaypointIndex < activePlan.waypoints.length
+              simulation.activeWaypointIndex < simulationPlan.waypoints.length
                 ? simulation.activeWaypointIndex
                 : undefined
             }
@@ -352,7 +359,7 @@ export const SimulationPage: React.FC = () => {
             height={175}
           />
           <TelemetryChart
-            title="Comms Latency & Signal Timeline (Simulated)"
+            title="Comms Latency Timeline (Simulated)"
             timestamps={timestamps}
             series={[
               {
@@ -362,6 +369,14 @@ export const SimulationPage: React.FC = () => {
                 color: '#38bdf8',
                 values: simulation.telemetryHistory.map((s) => s.commsLatencyMs),
               },
+            ]}
+            yMin={0}
+            height={175}
+          />
+          <TelemetryChart
+            title="Packet Loss Timeline (Simulated)"
+            timestamps={timestamps}
+            series={[
               {
                 id: 'loss',
                 label: 'Packet Loss',
@@ -371,7 +386,7 @@ export const SimulationPage: React.FC = () => {
               },
             ]}
             yMin={0}
-            height={175}
+            height={140}
           />
         </div>
       </div>
@@ -382,7 +397,9 @@ export const SimulationPage: React.FC = () => {
           <h3 className="text-sm font-semibold text-slate-100">
             Mission Event Log ({simulation.events.length})
           </h3>
-          <span className="text-[11px] text-slate-400">Newest first</span>
+          <a href={routeHref('timeline')} className="text-xs font-medium text-cyan-300 hover:text-cyan-200">
+            Open Operations Timeline
+          </a>
         </div>
         <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
           {simulation.events.map((ev) => (
@@ -400,7 +417,7 @@ export const SimulationPage: React.FC = () => {
                 <span className="text-slate-100">{ev.message}</span>
                 {ev.detail && <span className="ml-2 text-slate-400">{ev.detail}</span>}
               </div>
-              <span className="text-[10px] uppercase tracking-wider text-slate-500">
+              <span className="text-[11px] uppercase tracking-wider text-slate-400">
                 {ev.subsystem}
               </span>
             </div>
