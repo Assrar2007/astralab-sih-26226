@@ -3,8 +3,12 @@ import {
   AlertTriangle,
   ArrowRight,
   BatteryCharging,
+  ClipboardCheck,
   Compass,
+  FlaskConical,
   Gauge,
+  LineChart,
+  ListTree,
   Play,
   Radio,
   Thermometer,
@@ -16,12 +20,16 @@ import { StatusBadge } from '../components/StatusBadge';
 import { RoverSchematic } from '../components/RoverSchematic';
 import { TelemetryChart } from '../components/TelemetryChart';
 import { SCENARIO_META } from '../domain/constants';
+import { teamRuns } from '../domain/portfolio';
+import { validateMissionPlan } from '../domain/validation';
+import { routeHref } from '../state/routing';
 import { formatDuration, formatSpeed, formatTemperature } from '../domain/units';
 
 export const OverviewPage: React.FC = () => {
   const {
     simulation,
     activePlan,
+    simulationPlan,
     workspace,
     hardwareStatus,
     setRoute,
@@ -35,6 +43,12 @@ export const OverviewPage: React.FC = () => {
   const t = simulation.telemetry;
   const units = workspace.settings.unitSystem;
   const recentEvents = simulation.events.slice(0, 6);
+  const notStarted = simulation.status === 'idle';
+  // The hero follows the running plan; readiness follows the plan selected for the next run.
+  const readiness = validateMissionPlan(activePlan);
+  const planErrors = readiness.issues.filter((i) => i.severity === 'error').length;
+  const planWarnings = readiness.issues.length - planErrors;
+  const hasTeamRuns = teamRuns(workspace.runs).length > 0;
   const timestamps = simulation.telemetryHistory.map((s) => s.timestampSec);
 
   const batteryStatus = t.batteryPct < 20 ? 'fault' : t.batteryPct < 35 ? 'warning' : 'nominal';
@@ -47,16 +61,16 @@ export const OverviewPage: React.FC = () => {
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge status="simulated" label="SIMULATOR DATA (DEMO)" />
+              <StatusBadge status="simulated" label="Simulated data" />
               <StatusBadge status={simulation.status} />
               <span className="rounded border border-slate-700 bg-slate-900/70 px-2 py-0.5 text-[11px] font-medium text-slate-300">
                 {SCENARIO_META[simulation.scenario].label}
               </span>
             </div>
             <h2 className="text-2xl font-bold text-white sm:text-[26px]">
-              {activePlan.name}
+              {simulationPlan.name}
             </h2>
-            <p className="max-w-2xl text-sm text-slate-300">{activePlan.objective}</p>
+            <p className="max-w-2xl text-sm text-slate-300">{simulationPlan.objective}</p>
             <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-400">
               <span>
                 Phase: <strong className="metric-value text-cyan-200">{simulation.phase}</strong>
@@ -70,12 +84,12 @@ export const OverviewPage: React.FC = () => {
               <span>
                 Waypoint:{' '}
                 <strong className="metric-value text-slate-100">
-                  {Math.min(simulation.activeWaypointIndex + 1, activePlan.waypoints.length)}/
-                  {activePlan.waypoints.length}
+                  {Math.min(simulation.activeWaypointIndex + 1, simulationPlan.waypoints.length)}/
+                  {simulationPlan.waypoints.length}
                 </strong>
               </span>
               <span>
-                Hardware: <strong className="text-amber-300">Disconnected</strong>
+                Hardware: <strong className="text-amber-300">{hardwareStatus.connected ? 'Connected' : 'Not connected'}</strong>
               </span>
             </div>
           </div>
@@ -84,11 +98,13 @@ export const OverviewPage: React.FC = () => {
             {simulation.status === 'idle' || simulation.status === 'complete' || simulation.status === 'aborted' ? (
               <button
                 type="button"
+                disabled={planErrors > 0}
+                title={planErrors > 0 ? 'Fix the plan errors first' : undefined}
                 onClick={() => {
                   handleStart();
                   setRoute('simulation');
                 }}
-                className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400"
+                className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Play className="h-4 w-4 fill-current" />
                 {simulation.status === 'idle' ? 'Start Mission Simulation' : 'Re-run Simulation'}
@@ -139,6 +155,84 @@ export const OverviewPage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Status board */}
+      <section aria-label="Status board" className="grid gap-4 lg:grid-cols-3">
+        <div className="panel p-4">
+          <h2 className="mb-2 text-sm font-semibold text-white">Plan readiness</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge
+              status={planErrors > 0 ? 'fault' : planWarnings > 0 ? 'warning' : 'nominal'}
+              label={planErrors > 0 ? 'Needs fixes' : planWarnings > 0 ? 'Ready with warnings' : 'Ready to run'}
+            />
+            <span className="text-xs text-slate-300">{activePlan.name}</span>
+          </div>
+          <p className="mt-2 text-xs text-slate-300">
+            {activePlan.waypoints.length} waypoints, {activePlan.payloadIds.length} payload
+            {activePlan.payloadIds.length === 1 ? '' : 's'}, {activePlan.hazards.length} hazard
+            {activePlan.hazards.length === 1 ? '' : 's'}. Estimated{' '}
+            {formatDuration(readiness.estimate.totalDurationSec)} and{' '}
+            {readiness.estimate.estimatedBatteryDropPct}% battery.
+          </p>
+          {readiness.issues[0] && (
+            <p className="mt-2 text-xs text-amber-200">{readiness.issues[0].message}</p>
+          )}
+        </div>
+
+        <div className="panel p-4">
+          <h2 className="mb-2 text-sm font-semibold text-white">Subsystems</h2>
+          <ul className="space-y-1.5">
+            {Object.values(simulation.subsystems).map((sub) => (
+              <li key={sub.id} className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-slate-200">{sub.name}</span>
+                <StatusBadge
+                  status={notStarted ? 'idle' : sub.status}
+                  compact
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="panel p-4">
+          <h2 className="mb-2 text-sm font-semibold text-white">Active alerts</h2>
+          {simulation.activeFaults.length === 0 ? (
+            <p className="text-xs text-slate-300">
+              {notStarted ? 'No run has started, so there is nothing to alert on.' : 'No active alerts.'}
+            </p>
+          ) : (
+            <p className="text-xs text-slate-200">
+              <span className="metric-value block text-2xl font-semibold text-amber-300">
+                {simulation.activeFaults.length}
+              </span>
+              {simulation.activeFaults.filter((f) => !f.acknowledged).length} not acknowledged. Respond below.
+            </p>
+          )}
+          <p className="mt-3 text-xs text-slate-300">{hardwareStatus.label}</p>
+        </div>
+      </section>
+
+      {/* Workspaces */}
+      <nav aria-label="Mission workspaces" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          { route: 'analysis' as const, icon: LineChart, title: 'Mission Analysis', text: `Check the route and budget for ${activePlan.name}` },
+          { route: 'payload' as const, icon: FlaskConical, title: 'Science & Payload', text: activePlan.payloadIds.length > 0 ? `${activePlan.payloadIds.length} fitted. Review the log` : 'Fit a simulated payload' },
+          { route: 'timeline' as const, icon: ListTree, title: 'Operations Timeline', text: hasTeamRuns || !notStarted ? 'Inspect faults and responses' : 'Fills in after your first run' },
+          { route: 'bench' as const, icon: ClipboardCheck, title: 'Verification Bench', text: `${workspace.benchRuns.length} saved result${workspace.benchRuns.length === 1 ? '' : 's'}` },
+        ].map(({ route, icon: Icon, title, text }) => (
+          <a
+            key={route}
+            href={routeHref(route)}
+            className="panel flex items-start gap-3 p-4 transition hover:border-cyan-400/60"
+          >
+            <Icon className="mt-0.5 h-5 w-5 shrink-0 text-cyan-300" />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-white">{title}</span>
+              <span className="block text-xs text-slate-300">{text}</span>
+            </span>
+          </a>
+        ))}
+      </nav>
 
       {/* Active Warnings Banner */}
       {simulation.activeFaults.length > 0 && (
@@ -191,6 +285,11 @@ export const OverviewPage: React.FC = () => {
       )}
 
       {/* Telemetry KPI Cards */}
+      {notStarted && (
+        <p className="text-xs text-slate-300">
+          The readings below are the simulator’s starting values. They change once a run starts.
+        </p>
+      )}
       <section aria-label="Key telemetry indicators" className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
         <div className="panel p-4">
           <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
@@ -215,7 +314,7 @@ export const OverviewPage: React.FC = () => {
               <Thermometer className="h-4 w-4 text-amber-300" />
               Temperature
             </span>
-            <span className="text-[10px] uppercase tracking-wider text-slate-500">Sim</span>
+            <span className="text-[11px] uppercase tracking-wider text-slate-400">Sim</span>
           </div>
           <div className="metric-value text-2xl font-semibold text-white">
             {formatTemperature(t.internalTempC, units)}
@@ -251,7 +350,7 @@ export const OverviewPage: React.FC = () => {
               <Compass className="h-4 w-4 text-indigo-300" />
               Orientation
             </span>
-            <span className="text-[10px] uppercase tracking-wider text-slate-500">IMU</span>
+            <span className="text-[11px] uppercase tracking-wider text-slate-400">IMU</span>
           </div>
           <div className="metric-value text-2xl font-semibold text-white">
             {t.headingDeg.toFixed(0)}°
@@ -268,7 +367,7 @@ export const OverviewPage: React.FC = () => {
               <Gauge className="h-4 w-4 text-teal-300" />
               Mobility
             </span>
-            <span className="text-[10px] uppercase tracking-wider text-slate-500">4WD</span>
+            <span className="text-[11px] uppercase tracking-wider text-slate-400">4WD</span>
           </div>
           <div className="metric-value text-2xl font-semibold text-white">
             {formatSpeed(t.speedMps, units)}
@@ -299,10 +398,10 @@ export const OverviewPage: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setRoute('simulation')}
+              onClick={() => setRoute('timeline')}
               className="text-xs font-medium text-cyan-300 hover:text-cyan-200"
             >
-              View log →
+              Open timeline
             </button>
           </div>
 
@@ -312,7 +411,7 @@ export const OverviewPage: React.FC = () => {
                 <StatusBadge status={ev.severity} compact label={ev.code} />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs leading-snug text-slate-200">{ev.message}</div>
-                  <div className="metric-value mt-0.5 text-[10px] text-slate-400">
+                  <div className="metric-value mt-0.5 text-[11px] text-slate-400">
                     T+{formatDuration(ev.timestampSec)} · {ev.subsystem}
                   </div>
                 </div>
@@ -354,16 +453,17 @@ export const OverviewPage: React.FC = () => {
       {/* SIH Demo Sequence Guide */}
       <section className="panel p-4">
         <h3 className="mb-2 text-sm font-semibold text-slate-100">
-          Recommended 3-Minute SIH Evaluation Walkthrough
+          SIH demonstration path
         </h3>
-        <div className="grid gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { step: '1', label: 'Review Overview', detail: 'Confirm simulator label & disconnected HW badge.', target: 'overview' as const },
-            { step: '2', label: 'Plan Waypoints', detail: 'Add a waypoint on the grid and inspect validation.', target: 'planner' as const },
-            { step: '3', label: 'Run Simulation', detail: 'Start mission and watch telemetry curves update.', target: 'simulation' as const },
-            { step: '4', label: 'Inject a Fault', detail: 'Trigger low-battery or sensor fault & mitigate it.', target: 'simulation' as const },
-            { step: '5', label: 'Inspect & Export', detail: 'Open Data & Reports to export JSON/print report.', target: 'reports' as const },
-            { step: '6', label: 'Explain Hardware', detail: 'Show BOM, block diagram & v1 telemetry contract.', target: 'hardware' as const },
+            { step: '1', label: 'Choose a plan', detail: 'Open or create one in Mission Portfolio.', target: 'portfolio' as const },
+            { step: '2', label: 'Check the route', detail: 'Read the estimates and their assumptions.', target: 'analysis' as const },
+            { step: '3', label: 'Fit a payload', detail: 'See what it costs in mass, energy, and data.', target: 'payload' as const },
+            { step: '4', label: 'Run and inject a fault', detail: 'Start the mission, trigger a fault, respond.', target: 'simulation' as const },
+            { step: '5', label: 'Inspect the response', detail: 'Find the fault and mitigation in the timeline.', target: 'timeline' as const },
+            { step: '6', label: 'Verify the scenario', detail: 'Compare expected and observed behavior.', target: 'bench' as const },
+            { step: '7', label: 'Export the report', detail: 'Save JSON or print. Data is marked simulated.', target: 'reports' as const },
           ].map((item) => (
             <button
               key={item.step}

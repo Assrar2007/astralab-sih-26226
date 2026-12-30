@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Download,
+  ListTree,
   Printer,
   Search,
   Trash2,
@@ -10,10 +11,12 @@ import { StatusBadge } from '../components/StatusBadge';
 import { TelemetryChart } from '../components/TelemetryChart';
 import { SCENARIO_META } from '../domain/constants';
 import { serializeMissionReportExport } from '../domain/validation';
+import { PAYLOAD_CATALOG } from '../domain/payloads';
+import { ObservationList } from '../components/ObservationList';
 import { formatDistance, formatDuration, formatIsoShort } from '../domain/units';
 
 export const ReportsPage: React.FC = () => {
-  const { workspace, selectedRunId, setSelectedRunId, deleteRun } = useMission();
+  const { workspace, selectedRunId, setSelectedRunId, deleteRun, openTimeline } = useMission();
   const units = workspace.settings.unitSystem;
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'complete' | 'aborted' | 'in_progress'>('all');
@@ -81,7 +84,7 @@ export const ReportsPage: React.FC = () => {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search mission runs or events..."
                 aria-label="Search mission runs"
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-500"
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-400"
               />
             </div>
 
@@ -143,10 +146,10 @@ export const ReportsPage: React.FC = () => {
                     <span className="metric-value">{formatDuration(run.elapsedSec)}</span>
                     <span className="metric-value">{run.finalBatteryPct.toFixed(1)}% SoC</span>
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
                     <span>{formatIsoShort(run.startedAtIso)}</span>
                     <span className="text-cyan-300">
-                      {run.isDemoSeed ? 'Pre-seeded Demo' : 'Saved Run'}
+                      {run.isDemoSeed ? 'Bundled sample' : run.origin === 'bench' ? 'From bench' : 'Saved run'}
                     </span>
                   </div>
                 </button>
@@ -198,6 +201,14 @@ export const ReportsPage: React.FC = () => {
                   >
                     <Printer className="h-3.5 w-3.5" />
                     Print Report
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openTimeline(activeRun.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-100 hover:border-cyan-400/40"
+                  >
+                    <ListTree className="h-3.5 w-3.5" />
+                    Timeline
                   </button>
                   <button
                     type="button"
@@ -296,6 +307,20 @@ export const ReportsPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Observation log */}
+              <div>
+                <h3 className="mb-2 text-sm font-semibold text-white">
+                  Observation Log ({activeRun.observations.length})
+                </h3>
+                <p className="mb-2 text-xs text-slate-300">
+                  Fitted payloads:{' '}
+                  {activeRun.planSnapshot.payloadIds.map((id) => PAYLOAD_CATALOG[id].label).join(', ') ||
+                    'none'}
+                  . Payload entries are simulated.
+                </p>
+                <ObservationList observations={activeRun.observations} />
+              </div>
+
               {/* Event Log */}
               <div>
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -308,7 +333,7 @@ export const ReportsPage: React.FC = () => {
                     onChange={(e) => setEventQuery(e.target.value)}
                     placeholder="Filter events..."
                     aria-label="Filter events in selected run"
-                    className="no-print rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-500"
+                    className="no-print rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-400"
                   />
                 </div>
                 <div className="space-y-1.5">

@@ -5,7 +5,12 @@ export type NavRoute =
   | 'subsystems'
   | 'hardware'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'analysis'
+  | 'payload'
+  | 'timeline'
+  | 'bench'
+  | 'portfolio';
 
 export type DataSourceMode = 'simulator' | 'hardware_disconnected';
 
@@ -65,6 +70,42 @@ export interface Waypoint {
   notes: string;
 }
 
+/** Simulated payload catalogue entries. Values live in domain/payloads.ts. */
+export type PayloadId = 'env_sensor_pack' | 'terrain_camera' | 'sample_observation_log';
+
+export type HazardKind = 'rough_ground' | 'steep_slope' | 'comms_shadow' | 'keep_out';
+
+/** A circular zone the planner marks on the grid. Informational: it does not alter the simulator. */
+export interface Hazard {
+  id: string;
+  label: string;
+  kind: HazardKind;
+  x: number;
+  y: number;
+  radiusM: number;
+}
+
+export interface ObservationReading {
+  label: string;
+  value: string;
+}
+
+/** One entry in a run's observation log. Never a physical measurement in this build. */
+export interface Observation {
+  id: string;
+  kind: 'payload' | 'operator_note';
+  source: 'simulator' | 'operator';
+  payloadId: PayloadId | null;
+  timestampSec: number;
+  waypointLabel: string | null;
+  positionX: number;
+  positionY: number;
+  /** 'held' = the backing sensor was faulted, so values are the last good ones. */
+  quality: 'simulated' | 'held' | 'note';
+  readings: ObservationReading[];
+  note: string;
+}
+
 export interface MissionPlan {
   id: string;
   name: string;
@@ -74,11 +115,15 @@ export interface MissionPlan {
   createdAt: string;
   updatedAt: string;
   waypoints: Waypoint[];
+  payloadIds: PayloadId[];
+  hazards: Hazard[];
 }
 
 export interface MissionEstimate {
   totalDistanceM: number;
   transitDurationSec: number;
+  /** Command-confirmation holds caused by the assumed comms delay */
+  holdDurationSec: number;
   actionDurationSec: number;
   totalDurationSec: number;
   estimatedEnergyWh: number;
@@ -86,6 +131,12 @@ export interface MissionEstimate {
   estimatedDataMb: number;
   solarRecoveryWh: number;
   netEnergyWh: number;
+  transitEnergyWh: number;
+  actionEnergyWh: number;
+  holdEnergyWh: number;
+  payloadEnergyWh: number;
+  payloadDataMb: number;
+  payloadMassKg: number;
   feasible: boolean;
 }
 
@@ -195,6 +246,7 @@ export interface SimulationState {
   telemetryHistory: TelemetrySample[];
   activeFaults: ActiveFault[];
   events: MissionEvent[];
+  observations: Observation[];
   subsystems: Record<SubsystemId, SubsystemState>;
   controls: SubsystemControlsState;
   lastError: string | null;
@@ -218,7 +270,32 @@ export interface MissionRunRecord {
   planSnapshot: MissionPlan;
   telemetryHistory: TelemetrySample[];
   events: MissionEvent[];
+  observations: Observation[];
+  /** 'bench' = copied from the Verification Bench at the user's request. */
+  origin: 'mission' | 'bench';
   isDemoSeed?: boolean;
+}
+
+export type CheckGroup = 'validation' | 'resources' | 'detection' | 'mitigation';
+export type CheckStatus = 'pass' | 'fail' | 'skipped';
+
+export interface VerificationCheck {
+  id: string;
+  group: CheckGroup;
+  title: string;
+  procedure: string;
+  expected: string;
+  observed: string;
+  status: CheckStatus;
+}
+
+export interface BenchRun {
+  id: string;
+  scenario: ScenarioPreset;
+  planId: string;
+  planName: string;
+  startedAtIso: string;
+  checks: VerificationCheck[];
 }
 
 export interface TeamMetadata {
@@ -243,6 +320,7 @@ export interface PersistedWorkspace {
   plans: MissionPlan[];
   activePlanId: string;
   runs: MissionRunRecord[];
+  benchRuns: BenchRun[];
   settings: AppSettings;
 }
 

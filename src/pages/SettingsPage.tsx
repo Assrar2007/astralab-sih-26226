@@ -270,8 +270,8 @@ export const SettingsPage: React.FC = () => {
           <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-100">
             <p className="mb-2.5">
               {confirmReset === 'history'
-                ? 'This permanently deletes all saved mission run records and telemetry logs from local storage. Your mission plans and settings will be kept.'
-                : 'This permanently clears all custom mission plans, run history, and settings, restoring the original default SIH 26226 demo workspace.'}
+                ? 'This permanently deletes all saved mission run records and telemetry logs from local storage. Your mission plans, bench log, and settings will be kept.'
+                : 'This permanently clears all custom mission plans, run history, the bench log, and settings, restoring the original default SIH 26226 demo workspace.'}
             </p>
             <div className="flex gap-2">
               <button

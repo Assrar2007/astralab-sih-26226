@@ -44,7 +44,7 @@ export const RoverSchematic: React.FC<RoverSchematicProps> = ({
             Original student prototype layout — click a subsystem node to inspect
           </p>
         </div>
-        <span className="rounded border border-slate-700 bg-slate-900/80 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-300">
+        <span className="rounded border border-slate-700 bg-slate-900/80 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wider text-slate-300">
           Concept Only
         </span>
       </div>

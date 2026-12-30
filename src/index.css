@@ -19,7 +19,6 @@
     background-color: #090d16;
     color: #e6edf6;
     font-family: var(--font-sans);
-    scroll-behavior: smooth;
   }
 
   h1, h2, h3, h4 {
@@ -73,7 +72,35 @@
   background: #334566;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 @media print {
+  .app-shell {
+    background: #ffffff !important;
+  }
+  .print-surface .panel,
+  .print-surface .panel-subtle,
+  .print-surface table,
+  .print-surface thead,
+  .print-surface span,
+  .print-surface button {
+    background: transparent !important;
+  }
+  .print-surface svg text {
+    fill: #0f172a !important;
+  }
+  .print-surface tr,
+  .print-surface li {
+    break-inside: avoid;
+  }
   body {
     background: #ffffff !important;
     color: #0f172a !important;
@@ -93,3 +120,13 @@
   }
 }
 
+
+/* Visible only on paper, for example a report header. */
+.print-only {
+  display: none;
+}
+@media print {
+  .print-only {
+    display: block;
+  }
+}

@@ -12,7 +12,7 @@ export const HardwareBlockDiagram: React.FC = () => {
             Modular student build — power, control, sensing, and telemetry separated by standard buses
           </p>
         </div>
-        <span className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-amber-200">
+        <span className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wider text-amber-200">
           Proposed Design
         </span>
       </div>

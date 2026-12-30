@@ -20,7 +20,9 @@ import {
   serializeMissionPlanExport,
   validateMissionPlan,
 } from '../domain/validation';
+import { PAYLOAD_CATALOG } from '../domain/payloads';
 import { formatDistance, formatDuration } from '../domain/units';
+import { routeHref } from '../state/routing';
 import type { MissionPlan, Waypoint, WaypointAction } from '../domain/types';
 
 export const PlannerPage: React.FC = () => {
@@ -32,10 +34,12 @@ export const PlannerPage: React.FC = () => {
     createPlan,
     deletePlan,
     setRoute,
-    handleStart,
+    startPlan,
+    simulation,
   } = useMission();
 
   const units = workspace.settings.unitSystem;
+  const runActive = simulation.status === 'running' || simulation.status === 'paused';
   const [draft, setDraft] = useState<MissionPlan>(() => structuredClone(activePlan));
   const [selectedWpId, setSelectedWpId] = useState<string | null>(
     activePlan.waypoints[0]?.id ?? null,
@@ -211,7 +215,7 @@ export const PlannerPage: React.FC = () => {
                   value={newPlanName}
                   onChange={(e) => setNewPlanName(e.target.value)}
                   placeholder="e.g., Ridge Return Test"
-                  className="w-44 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                  className="w-44 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
                 />
               </div>
               <button
@@ -283,14 +287,15 @@ export const PlannerPage: React.FC = () => {
                   setFeedback({ kind: 'error', text: 'Resolve plan errors before starting simulation.' });
                   return;
                 }
-                savePlan(draft);
-                handleStart();
+                startPlan(savePlan(draft));
                 setRoute('simulation');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              disabled={runActive}
+              title={runActive ? 'Finish, abort, or reset the current run first' : undefined}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              Run Plan
+              {runActive ? 'Run in progress' : 'Run Plan'}
             </button>
           </div>
         </div>
@@ -317,6 +322,7 @@ export const PlannerPage: React.FC = () => {
             waypoints={draft.waypoints}
             units={units}
             selectedWaypointId={selectedWpId}
+            hazards={draft.hazards}
             interactive
             onAddPoint={addWaypointAt}
             onSelectWaypoint={(id) => setSelectedWpId(id)}
@@ -360,6 +366,17 @@ export const PlannerPage: React.FC = () => {
               Assumes {DEMO_ASSUMPTIONS.batteryCapacityWh} Wh 3S pack,{' '}
               {DEMO_ASSUMPTIONS.cruiseSpeedMps} m/s demo speed, {DEMO_ASSUMPTIONS.drivePowerW} W
               drive draw, and ~4.2 W average daylight solar offset. Estimates are for education only.
+            </p>
+            <p className="mt-2 text-xs text-slate-300">
+              Payloads:{' '}
+              {draft.payloadIds.length === 0
+                ? 'none fitted'
+                : `${draft.payloadIds.map((id) => PAYLOAD_CATALOG[id].label).join(', ')} (${validation.estimate.payloadMassKg} kg)`}
+              . Save changes here first, then edit them in{' '}
+              <a href={routeHref('payload')} className="text-cyan-300 underline">
+                Science &amp; Payload
+              </a>
+              .
             </p>
           </div>
 
@@ -662,7 +679,7 @@ export const PlannerPage: React.FC = () => {
                   value={selectedWp.notes}
                   onChange={(e) => updateWaypoint(selectedWp.id, { notes: e.target.value })}
                   placeholder="Optional observation or verification note..."
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
                 />
               </div>
               <p className="text-[11px] text-slate-400">

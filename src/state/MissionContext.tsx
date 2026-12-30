@@ -13,13 +13,19 @@ import {
   updateSubsystemControl,
 } from '../sim/engine';
 import { createPrototypeHardwareAdapter } from '../sim/hardwareAdapter';
+import { runVerificationBench, type BenchResult } from '../sim/verification';
+import { snapshotAt } from '../domain/timeline';
+import { duplicatePlan as clonePlan } from '../domain/portfolio';
+import { parseRoute, routeHref } from './routing';
 import type {
   AppSettings,
+  BenchRun,
   FaultType,
   HardwareAdapterStatus,
   MissionPlan,
   MissionRunRecord,
   NavRoute,
+  Observation,
   PersistedWorkspace,
   ScenarioPreset,
   SimulationState,
@@ -31,6 +37,8 @@ interface MissionContextValue {
   setRoute: (route: NavRoute) => void;
   workspace: PersistedWorkspace;
   activePlan: MissionPlan;
+  /** Plan behind the current simulation. Stays fixed while a run exists, even if plans are edited. */
+  simulationPlan: MissionPlan;
   storageNotice: string | null;
   dismissStorageNotice: () => void;
   simulation: SimulationState;
@@ -40,12 +48,14 @@ interface MissionContextValue {
 
   // Plan management
   selectPlan: (planId: string) => void;
-  savePlan: (plan: MissionPlan) => void;
+  savePlan: (plan: MissionPlan) => MissionPlan;
   createPlan: (name: string) => MissionPlan;
+  duplicatePlan: (planId: string) => MissionPlan | null;
   deletePlan: (planId: string) => void;
 
   // Simulation actions
   handleStart: () => void;
+  startPlan: (plan: MissionPlan) => void;
   handlePause: () => void;
   handleResume: () => void;
   handleReset: () => void;
@@ -56,6 +66,24 @@ interface MissionContextValue {
   handleUpdateControl: (patch: Partial<SubsystemControlsState>) => void;
   handleSaveCurrentRun: () => void;
 
+  /** Which run the timeline shows: 'live', a saved run id, or null for the best default. */
+  timelineRunId: string | null;
+  setTimelineRunId: (id: string | null) => void;
+  openTimeline: (runId: string) => void;
+
+  // Observation log
+  addObservationNote: (runId: string, timestampSec: number, note: string) => void;
+
+  // Verification bench. The latest result stays in memory until the user saves it.
+  benchResult: BenchResult | null;
+  benchScenario: ScenarioPreset;
+  setBenchScenario: (scenario: ScenarioPreset) => void;
+  runBench: (plan: MissionPlan) => void;
+  resetBench: () => void;
+  saveBenchRun: (bench: BenchRun) => void;
+  deleteBenchRun: (benchId: string) => void;
+  saveRunRecord: (run: MissionRunRecord) => void;
+
   // Settings & history
   updateSettings: (patch: Partial<AppSettings>) => void;
   deleteRun: (runId: string) => void;
@@ -63,13 +91,23 @@ interface MissionContextValue {
   factoryReset: () => void;
 }
 
+const isRunActive = (state: SimulationState) =>
+  state.status === 'running' || state.status === 'paused';
+
+const newId = (prefix: string) =>
+  `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
 const MissionContext = createContext<MissionContextValue | null>(null);
 
 export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialLoad = useMemo(() => loadWorkspace(), []);
   const [workspace, setWorkspace] = useState<PersistedWorkspace>(initialLoad.workspace);
   const [storageNotice, setStorageNotice] = useState<string | null>(initialLoad.recoveredFromError);
-  const [route, setRoute] = useState<NavRoute>('overview');
+  const [route, setRouteState] = useState<NavRoute>(
+    () => parseRoute(window.location.hash) ?? 'overview',
+  );
+  const [timelineRunId, setTimelineRunId] = useState<string | null>(null);
+  const [benchResult, setBenchResult] = useState<BenchResult | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(
     initialLoad.workspace.runs[0]?.id ?? null,
   );
@@ -93,13 +131,43 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return adapter.getStatus();
   }, [workspace.settings.hardwareEndpointUrl, workspace.settings.hardwareProtocol]);
 
+  const [benchScenario, setBenchScenario] = useState<ScenarioPreset>(
+    workspace.settings.defaultScenario,
+  );
+
+  // The URL hash is the source of truth, so back, forward, and reload all work.
+  const setRoute = useCallback((next: NavRoute) => {
+    window.location.hash = routeHref(next);
+  }, []);
+  useEffect(() => {
+    const syncRoute = () => {
+      const next = parseRoute(window.location.hash);
+      if (next === null) window.history.replaceState(null, '', routeHref('overview'));
+      setRouteState(next ?? 'overview');
+    };
+    syncRoute();
+    window.addEventListener('hashchange', syncRoute);
+    return () => window.removeEventListener('hashchange', syncRoute);
+  }, []);
+
   // Persist workspace whenever it changes
   useEffect(() => {
-    saveWorkspace(workspace);
+    if (!saveWorkspace(workspace)) {
+      setStorageNotice(
+        'Browser storage is full or blocked, so recent changes will be lost on reload. Export what you need, then delete old runs.',
+      );
+    }
   }, [workspace]);
 
   const activePlanRef = useRef(activePlan);
   activePlanRef.current = activePlan;
+  const [runPlan, setRunPlan] = useState<MissionPlan | null>(null);
+  const simulationPlan = simulation.status !== 'idle' && runPlan ? runPlan : activePlan;
+  const simulationPlanRef = useRef(simulationPlan);
+  simulationPlanRef.current = simulationPlan;
+
+  const simulationRef = useRef(simulation);
+  simulationRef.current = simulation;
 
   const prevStatusRef = useRef(simulation.status);
 
@@ -122,7 +190,7 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const speed = workspace.settings.simulationSpeed;
     const intervalMs = 1000;
     const timer = window.setInterval(() => {
-      setSimulation((prev) => stepSimulation(prev, activePlanRef.current, speed));
+      setSimulation((prev) => stepSimulation(prev, simulationPlanRef.current, speed));
     }, intervalMs);
     return () => window.clearInterval(timer);
   }, [simulation.status, workspace.settings.simulationSpeed]);
@@ -131,8 +199,8 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     const prev = prevStatusRef.current;
     prevStatusRef.current = simulation.status;
-    if (prev === 'running' && (simulation.status === 'complete' || simulation.status === 'aborted')) {
-      recordRunInWorkspace(simulation, activePlanRef.current);
+    if ((prev === 'running' || prev === 'paused') && (simulation.status === 'complete' || simulation.status === 'aborted')) {
+      recordRunInWorkspace(simulation, simulationPlanRef.current);
     }
   }, [simulation, recordRunInWorkspace]);
 
@@ -141,12 +209,14 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = workspace.plans.find((p) => p.id === planId);
       if (!target) return;
       setWorkspace((prev) => ({ ...prev, activePlanId: planId }));
-      setSimulation((prev) => createInitialSimulation(target, prev.scenario));
+      setSimulation((prev) =>
+        isRunActive(prev) ? prev : createInitialSimulation(target, prev.scenario),
+      );
     },
     [workspace.plans],
   );
 
-  const savePlan = useCallback((plan: MissionPlan) => {
+  const savePlan = useCallback((plan: MissionPlan): MissionPlan => {
     const updated: MissionPlan = { ...plan, updatedAt: new Date().toISOString() };
     setWorkspace((prev) => {
       const exists = prev.plans.some((p) => p.id === updated.id);
@@ -158,7 +228,19 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSimulation((prev) =>
       prev.status === 'idle' ? createInitialSimulation(updated, prev.scenario) : prev,
     );
+    return updated;
   }, []);
+
+  const duplicatePlan = useCallback(
+    (planId: string): MissionPlan | null => {
+      const source = workspace.plans.find((p) => p.id === planId);
+      if (!source) return null;
+      const copy = clonePlan(source, newId('plan'), new Date().toISOString());
+      setWorkspace((prev) => ({ ...prev, plans: [copy, ...prev.plans] }));
+      return copy;
+    },
+    [workspace.plans],
+  );
 
   const createPlan = useCallback((name: string): MissionPlan => {
     const now = new Date().toISOString();
@@ -191,17 +273,29 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
           notes: 'Capture ambient readings.',
         },
       ],
+      payloadIds: [],
+      hazards: [],
     };
     setWorkspace((prev) => ({
       ...prev,
       plans: [newPlan, ...prev.plans],
       activePlanId: newPlan.id,
     }));
-    setSimulation((prev) => createInitialSimulation(newPlan, prev.scenario));
+    setSimulation((prev) =>
+      isRunActive(prev) ? prev : createInitialSimulation(newPlan, prev.scenario),
+    );
     return newPlan;
   }, []);
 
   const deletePlan = useCallback((planId: string) => {
+    if (planId === activePlanRef.current.id) {
+      const next = workspace.plans.find((p) => p.id !== planId);
+      if (next) {
+        setSimulation((prev) =>
+          isRunActive(prev) ? prev : createInitialSimulation(next, prev.scenario),
+        );
+      }
+    }
     setWorkspace((prev) => {
       if (prev.plans.length <= 1) return prev;
       const nextPlans = prev.plans.filter((p) => p.id !== planId);
@@ -209,11 +303,17 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         prev.activePlanId === planId ? nextPlans[0]!.id : prev.activePlanId;
       return { ...prev, plans: nextPlans, activePlanId: nextActive };
     });
+  }, [workspace.plans]);
+
+  /** Takes the plan explicitly because a plan saved in the same click is not in state yet. */
+  const startPlan = useCallback((plan: MissionPlan) => {
+    if (isRunActive(simulationRef.current)) return;
+    setRunPlan(plan);
+    setTimelineRunId(null);
+    setSimulation((prev) => startSimulation(prev, plan));
   }, []);
 
-  const handleStart = useCallback(() => {
-    setSimulation((prev) => startSimulation(prev, activePlanRef.current));
-  }, []);
+  const handleStart = useCallback(() => startPlan(activePlanRef.current), [startPlan]);
 
   const handlePause = useCallback(() => {
     setSimulation((prev) => pauseSimulation(prev));
@@ -256,8 +356,85 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const handleSaveCurrentRun = useCallback(() => {
-    recordRunInWorkspace(simulation, activePlanRef.current);
+    recordRunInWorkspace(simulation, simulationPlanRef.current);
   }, [simulation, recordRunInWorkspace]);
+
+  const addObservationNote = useCallback((runId: string, timestampSec: number, note: string) => {
+    const text = note.trim().slice(0, 400);
+    if (!text) return;
+    const build = (sample: { positionX: number; positionY: number } | null): Observation => ({
+      id: newId('note'),
+      kind: 'operator_note',
+      source: 'operator',
+      payloadId: null,
+      timestampSec: Math.max(0, Math.round(timestampSec)),
+      waypointLabel: null,
+      positionX: sample?.positionX ?? 0,
+      positionY: sample?.positionY ?? 0,
+      quality: 'note',
+      readings: [],
+      note: text,
+    });
+    const live = simulationRef.current;
+    if (live.runId === runId) {
+      const entry = build(snapshotAt(live.telemetryHistory, timestampSec));
+      setSimulation((prev) => ({ ...prev, observations: [...prev.observations, entry] }));
+      setWorkspace((prev) => ({
+        ...prev,
+        runs: prev.runs.map((r) =>
+          r.id === runId ? { ...r, observations: [...r.observations, entry] } : r,
+        ),
+      }));
+      return;
+    }
+    setWorkspace((prev) => ({
+      ...prev,
+      runs: prev.runs.map((r) =>
+        r.id === runId
+          ? {
+              ...r,
+              observations: [...r.observations, build(snapshotAt(r.telemetryHistory, timestampSec))],
+            }
+          : r,
+      ),
+    }));
+  }, []);
+
+  const openTimeline = useCallback(
+    (runId: string) => {
+      setTimelineRunId(runId);
+      setRoute('timeline');
+    },
+    [setRoute],
+  );
+
+  const runBench = useCallback(
+    (plan: MissionPlan) => setBenchResult(runVerificationBench(plan, benchScenario)),
+    [benchScenario],
+  );
+  const resetBench = useCallback(() => setBenchResult(null), []);
+
+  const saveBenchRun = useCallback((bench: BenchRun) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      benchRuns: [bench, ...prev.benchRuns.filter((b) => b.id !== bench.id)].slice(0, 30),
+    }));
+  }, []);
+
+  const deleteBenchRun = useCallback((benchId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      benchRuns: prev.benchRuns.filter((b) => b.id !== benchId),
+    }));
+  }, []);
+
+  const saveRunRecord = useCallback((run: MissionRunRecord) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      runs: [run, ...prev.runs.filter((r) => r.id !== run.id)].slice(0, 50),
+    }));
+    setSelectedRunId(run.id);
+  }, []);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setWorkspace((prev) => ({
@@ -289,6 +466,7 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setWorkspace(fresh);
     setSimulation(createInitialSimulation(fresh.plans[0]!, fresh.settings.defaultScenario));
     setSelectedRunId(fresh.runs[0]?.id ?? null);
+    setBenchResult(null);
     setStorageNotice('Workspace reset to default SIH 26226 demo plans and sample history.');
   }, []);
 
@@ -297,6 +475,7 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRoute,
     workspace,
     activePlan,
+    simulationPlan,
     storageNotice,
     dismissStorageNotice: () => setStorageNotice(null),
     simulation,
@@ -306,8 +485,10 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     selectPlan,
     savePlan,
     createPlan,
+    duplicatePlan,
     deletePlan,
     handleStart,
+    startPlan,
     handlePause,
     handleResume,
     handleReset,
@@ -317,6 +498,18 @@ export const MissionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     handleRespondFault,
     handleUpdateControl,
     handleSaveCurrentRun,
+    timelineRunId,
+    setTimelineRunId,
+    openTimeline,
+    addObservationNote,
+    benchResult,
+    benchScenario,
+    setBenchScenario,
+    runBench,
+    resetBench,
+    saveBenchRun,
+    deleteBenchRun,
+    saveRunRecord,
     updateSettings,
     deleteRun,
     clearHistory,

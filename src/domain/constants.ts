@@ -9,7 +9,7 @@ import type {
 } from './types';
 
 export const STORAGE_KEY = 'astralab.workspace.v1';
-export const WORKSPACE_SCHEMA_VERSION = 1;
+export const WORKSPACE_SCHEMA_VERSION = 2;
 
 /**
  * Documented demo assumptions for the AstraLab Mark-I educational rover model.
@@ -28,6 +28,18 @@ export const DEMO_ASSUMPTIONS = {
   gridSizeM: 100, // 100m x 100m simulated local traverse grid
   maxWaypoints: 16,
   recommendedMinBatteryMarginPct: 15,
+  averageSolarOffsetW: 4.2, // assumed mean daylight input while driving or working
+  roverMassKg: 6.0, // assumed bare rover mass; scales drive power when payload is added
+  payloadCapacityKg: 1.0, // assumed deck limit for the demonstrator
+} as const;
+
+/**
+ * The live simulator compresses time so a judge can watch a full mission.
+ * Resource estimates do NOT include these factors.
+ */
+export const SIM_DEMO_SCALES = {
+  traverse: 4.2, // rover covers ground this many times faster than its displayed speed
+  battery: 18, // battery percentage changes this many times faster than the power model implies
 } as const;
 
 export const WAYPOINT_ACTION_META: Record<
@@ -217,6 +229,8 @@ export const DEFAULT_PLANS: MissionPlan[] = [
         notes: 'Flush buffered telemetry packet queue to ground console.',
       },
     ],
+    payloadIds: [],
+    hazards: [],
   },
   {
     id: 'plan-solar-loop',
@@ -255,6 +269,8 @@ export const DEFAULT_PLANS: MissionPlan[] = [
         notes: 'Verify low-power hold and trickle recovery.',
       },
     ],
+    payloadIds: [],
+    hazards: [],
   },
 ];
 
@@ -275,6 +291,8 @@ export const SEEDED_DEMO_RUNS: MissionRunRecord[] = [
     warningCount: 0,
     faultCount: 0,
     isDemoSeed: true,
+    origin: 'mission',
+    observations: [],
     planSnapshot: DEFAULT_PLANS[1]!,
     telemetryHistory: [
       {
@@ -449,9 +467,11 @@ export const SEEDED_DEMO_RUNS: MissionRunRecord[] = [
     elapsedSec: 192,
     distanceTraveledM: 48.2,
     finalBatteryPct: 18.5,
-    warningCount: 2,
+    warningCount: 1,
     faultCount: 1,
     isDemoSeed: true,
+    origin: 'mission',
+    observations: [],
     planSnapshot: DEFAULT_PLANS[0]!,
     telemetryHistory: [
       {

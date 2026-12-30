@@ -60,7 +60,7 @@ export const HardwareLabPage: React.FC = () => {
                 Estimated indicative total: ₹7,850 – ₹15,900 (approx., varies by vendor and frame material)
               </p>
             </div>
-            <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-300">
+            <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wider text-slate-300">
               Estimates Only
             </span>
           </div>
@@ -155,7 +155,7 @@ export const HardwareLabPage: React.FC = () => {
               </p>
             </div>
           </div>
-          <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-300">
+          <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wider text-slate-300">
             Zod Schema Validated
           </span>
         </div>

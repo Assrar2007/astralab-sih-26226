@@ -55,8 +55,10 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({
   }, [series, yMin, yMax]);
 
   const count = timestamps.length;
-  const getX = (i: number) =>
-    count <= 1 ? padLeft + innerW / 2 : padLeft + (i / (count - 1)) * innerW;
+  // Samples can be unevenly spaced (speed changes, sparse records), so plot against time.
+  const startSec = timestamps[0] ?? 0;
+  const spanSec = Math.max(1, (timestamps[count - 1] ?? 0) - startSec);
+  const getX = (i: number) => padLeft + (((timestamps[i] ?? startSec) - startSec) / spanSec) * innerW;
   const getY = (val: number) => {
     const range = Math.max(0.0001, computedMax - computedMin);
     const norm = (val - computedMin) / range;
@@ -115,8 +117,12 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({
               const rect = e.currentTarget.getBoundingClientRect();
               const relX = ((e.clientX - rect.left) / rect.width) * width;
               const clamped = Math.max(0, Math.min(innerW, relX - padLeft));
-              const idx = Math.round((clamped / innerW) * (count - 1));
-              setHoverIdx(idx);
+              const hoverSec = startSec + (clamped / innerW) * spanSec;
+              let nearest = 0;
+              timestamps.forEach((sec, i) => {
+                if (Math.abs(sec - hoverSec) < Math.abs(timestamps[nearest]! - hoverSec)) nearest = i;
+              });
+              setHoverIdx(nearest);
             }}
           >
             {gridTicks.map((t) => {
