@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-space-950: #070b12;
+  --color-space-900: #090d16;
+  --color-space-850: #0e1422;
+  --color-space-800: #131b2c;
+  --color-space-750: #192338;
+  --color-space-700: #22304a;
+  --color-space-600: #334566;
+}
+
+@layer base {
+  html {
+    background-color: #090d16;
+    color: #e6edf6;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+  }
+}
+
+.panel {
+  background: linear-gradient(180deg, rgba(16, 23, 38, 0.96) 0%, rgba(12, 18, 30, 0.98) 100%);
+  border: 1px solid #1f2b42;
+  border-radius: 0.75rem;
+}
+
+.panel-subtle {
+  background-color: rgba(14, 20, 34, 0.85);
+  border: 1px solid #1b263b;
+  border-radius: 0.625rem;
+}
+
+.metric-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #090d16;
+}
+::-webkit-scrollbar-thumb {
+  background: #22304a;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334566;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-surface {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+  }
+  .print-surface * {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+}
+
